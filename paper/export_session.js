@@ -163,6 +163,7 @@ function out_meta() {
     piece_max_characters: PIECE,
     pieces: pieces.length,
     decoded_sha256: sha256(Buffer.from(json)),
+    sha256_of_gzip_bytes: sha256(gz),
     events: events.length,
     tool_calls: stats.tool_calls,
     tool_results: stats.tool_results,
