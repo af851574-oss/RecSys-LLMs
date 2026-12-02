@@ -11,7 +11,8 @@ class LocalGenerator:
     def __init__(self, model, revision=None, device='auto', allow_download=False):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
-        torch.set_num_threads(4)
+        import os
+        torch.set_num_threads(int(os.environ.get('HW3_THREADS', '4')))
         self.torch = torch
         self.model_id = model
         self.revision = revision
@@ -22,12 +23,16 @@ class LocalGenerator:
         if revision:
             kwargs['revision'] = revision
         self.tokenizer = AutoTokenizer.from_pretrained(model, **kwargs)
-        dtype = torch.bfloat16 if self.device == 'cuda' else torch.float32
+        # HW3 portability: this Windows/CUDA-less machine cannot hold the float32
+        # copy in RAM (15.7 GB total, ~5 GB free). CPU dtype is therefore
+        # configurable; runs use bfloat16, the native checkpoint dtype.
+        cpu_dtype = os.environ.get('HW3_CPU_DTYPE', 'float32')
+        dtype = torch.bfloat16 if (self.device == 'cuda' or cpu_dtype == 'bfloat16') else torch.float32
         import transformers
         # transformers 5.x renamed the from_pretrained dtype argument.
         dtype_argument = 'dtype' if int(transformers.__version__.split('.')[0]) >= 5 else 'torch_dtype'
         self.model = AutoModelForCausalLM.from_pretrained(
-            model, **{dtype_argument: dtype}, **kwargs)
+            model, **{dtype_argument: dtype}, low_cpu_mem_usage=True, **kwargs)
         self.model.to(self.device).eval()
         import transformers
         self.metadata = {'model': model, 'requested_revision': revision,

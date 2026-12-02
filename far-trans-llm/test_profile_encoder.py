@@ -1,4 +1,5 @@
 """Profile-encoder arithmetic and injected-generator tests; not LLM experiments."""
+import hashlib
 import json
 import math
 import unittest
@@ -8,15 +9,18 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from profile_encoder import (clean, history_facts, profile_prompt, template_profile,
                              asset_text, fit_tfidf, vectorize_query, profile_ranking,
-                             generate_profiles)
+                             generate_profiles, attribute_coverage, cohort_protocol,
+                             COVERAGE_INSTRUCTION)
 
 
 class Fake:
     def __init__(self, texts):
         self.texts, self.index = texts, 0
         self.output_dir = None
+        self.prompts = []
 
     def generate(self, prompt, max_new_tokens=160):
+        self.prompts.append(prompt)
         text = self.texts[self.index]
         self.index += 1
         return {'text': text, 'input_tokens': 10, 'output_tokens': 5, 'seconds': 0.0}
@@ -101,6 +105,76 @@ class ProfileEncoderTests(unittest.TestCase):
         self.assertEqual(profiles['U1'], template_profile(facts['U1']))
         with self.assertRaises(ValueError):
             generate_profiles(facts, Fake(['', '']), 'error')
+
+    def test_coverage_prompt_adds_only_the_verbatim_instruction(self):
+        facts = history_facts({'SECRET': 3}, {'SECRET': ASSET})
+        original = profile_prompt(facts)
+        coverage = profile_prompt(facts, 'coverage')
+        instruction, facts_part = original.split('\nFacts: ', 1)
+        self.assertEqual(coverage,
+                         instruction + ' ' + COVERAGE_INSTRUCTION + '\nFacts: ' + facts_part)
+        self.assertIn('At most 60 words', coverage)
+        self.assertIn('verbatim, including unknown', coverage)
+        self.assertEqual(profile_prompt(facts, 'original'), original)
+        with self.assertRaises(ValueError):
+            profile_prompt(facts, 'other')
+
+    def test_generate_profiles_coverage_variant_and_fallback(self):
+        facts = {'U1': history_facts({'SECRET': 1}, {'SECRET': ASSET})}
+        fake = Fake(['A profile about utilities stocks.'])
+        profiles, failures = generate_profiles(facts, fake, 'fallback', 'coverage')
+        self.assertEqual(failures, [])
+        self.assertIn(COVERAGE_INSTRUCTION, fake.prompts[0])
+        # Same 1-80-word policy and template fallback under the coverage prompt.
+        fake = Fake([' '.join(['word'] * 81)])
+        profiles, failures = generate_profiles(facts, fake, 'fallback', 'coverage')
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(profiles['U1'], template_profile(facts['U1']))
+
+    def test_attribute_coverage_unique_and_term_frequency(self):
+        facts = [{'category': 'MTF', 'subcategory': 'Money Market',
+                  'sector': 'unknown', 'industry': 'unknown', 'market': 'AEDAK',
+                  'buy_count': 2},
+                 {'category': 'Stock', 'subcategory': 'Large Cap',
+                  'sector': 'Utilities', 'industry': 'unknown', 'market': 'XATH',
+                  'buy_count': 1}]
+        text = 'Buys MTF money market funds and utilities stocks on XATH.'
+        coverage = attribute_coverage(facts, text)
+        # Unique fact terms: mtf, money, market, unknown, aedak, stock, large,
+        # cap, utilities, xath (10). The matcher tokenizer does not stem, so
+        # 'stocks' in the text does not cover the fact term 'stock'.
+        self.assertEqual(coverage['unique_terms'], 10)
+        self.assertEqual(coverage['covered_terms'], 5)
+        self.assertAlmostEqual(coverage['coverage'], 0.5)
+        self.assertEqual(coverage['fact_term_counts']['unknown'], 3)
+        self.assertEqual(coverage['text_term_counts']['unknown'], 0)
+        self.assertEqual(coverage['fact_term_counts']['market'], 1)
+        self.assertEqual(coverage['text_term_counts']['market'], 1)
+        # Labelled diagnostic excludes 'unknown' and boilerplate field names;
+        # the value token 'market' (Money Market) collides and is excluded too.
+        self.assertEqual(coverage['content_unique_terms'], 8)
+        self.assertEqual(coverage['content_covered_terms'], 4)
+        self.assertAlmostEqual(coverage['content_coverage'], 4 / 8)
+        self.assertEqual(attribute_coverage([], 'anything')['coverage'], None)
+
+    def test_cohort_protocol_mirrors_starter_hash(self):
+        manifest = {'cutoff': '2021-06-01', 'end_exclusive': '2021-07-01',
+                    'users': ['U1', 'U2'], 'data_sha256': {'transactions.csv': 'ab'}}
+        protocol = cohort_protocol(manifest, ['B', 'A'], 50)
+        expected = {'teaching_defaults_not_official_grading_protocol': True,
+                    'cutoff': '2021-06-01', 'end_exclusive': '2021-07-01',
+                    'users': ['U1', 'U2'], 'cohort_selection': 'warm',
+                    'eligible_assets': ['A', 'B'], 'exclude_seen': False,
+                    'candidate_count': 50, 'k': 10,
+                    'empty_truth_policy': 'zero in primary mean; nonempty mean also reported',
+                    'initial_positions': 'excluded', 'duplicate_policy': 'exact full rows only',
+                    'profile_use': 'display only in classical baselines',
+                    'asset_feature_fields': ['assetCategory', 'assetSubCategory', 'sector',
+                                             'industry', 'marketID'],
+                    'source_sha256': {'transactions.csv': 'ab'}}
+        digest = hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+        self.assertEqual(protocol['protocol_hash'], digest)
+        self.assertEqual({k: v for k, v in protocol.items() if k != 'protocol_hash'}, expected)
 
     def test_asset_text_allowlist(self):
         text = asset_text(ASSET)

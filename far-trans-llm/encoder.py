@@ -8,6 +8,7 @@ import re
 import time
 
 from data_adapter import arguments, load, save_results
+from profile_encoder import cohort_protocol
 from runtime import LocalGenerator, LoggedGenerator
 
 
@@ -121,6 +122,9 @@ def main():
     started = time.perf_counter()
     eligible = sorted({i for c in contexts.values() for i in c['eligible_asset_ids']})
     documents = {i: source_text(assets[i]) for i in eligible}
+    (args.output_dir / 'protocol.json').write_text(json.dumps(
+        cohort_protocol(manifest, eligible, args.candidate_count),
+        ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     with (args.output_dir / 'encoder_prompts.jsonl').open('w', encoding='utf-8') as stream:
         for i, text in documents.items():
             stream.write(json.dumps({'asset_id': i, 'prompt': paraphrase_prompt(text)}, ensure_ascii=False) + '\n')
