@@ -13,9 +13,9 @@ const json = zlib.gunzipSync(gz).toString('utf8');
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const events = JSON.parse(json);
 
-const okGz = sha(gz) === top.sha256_of_gzip_bytes && sha(gz) === der.sha256_of_gzip_bytes;
-const top = doc.events_encoding, der = doc.derivation.events_encoding;
-const okJson = sha(Buffer.from(json)) === top.decoded_sha256 && sha(Buffer.from(json)) === der.sha256_of_decoded_json;
+const okGz = sha(gz) === enc.sha256_of_gzip_bytes && sha(gz) === der.sha256_of_gzip_bytes;
+const enc = doc.events_encoding, der = doc.derivation.events_encoding;
+const okJson = sha(Buffer.from(json)) === enc.decoded_sha256 && sha(Buffer.from(json)) === der.sha256_of_decoded_json;
 console.log('sha256 gzip ok:', okGz, '| sha256 decoded json ok:', okJson, '| events:', events.length);
 if (!okGz || !okJson) { console.log('CHECKSUM MISMATCH - the file was altered after export'); process.exit(1); }
 // re-render the events and confirm the file still reproduces the native window
