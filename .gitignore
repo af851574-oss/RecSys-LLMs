@@ -1,3 +1,5 @@
 outputs/
 .check/
 __pycache__/# *.pyc
+
+paper/report.html
