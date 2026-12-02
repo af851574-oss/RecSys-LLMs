@@ -1,6 +1,6 @@
-// Independent verification of hw3/argrishkina_hw3_session.json: rebuild every event from the
-// exported file and compare it with an unsplit rendering of the same native log window.
-// Catches loss, reordering, altered characters and bad piece joins.
+// Independent verification of hw3/argrishkina_hw3_session.json (v4 export).
+// Rebuilds the native event window from the export and compares it against an unsplit
+// rendering of the same native JSONL, with thinking/compaction removed the same way.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -8,52 +8,50 @@ const ROOT = path.resolve(__dirname, '..');
 const SESS = path.join(os.homedir(), '.pi/agent/sessions/--C--Users-Anna--');
 const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'hw3/argrishkina_hw3_session.json'), 'utf8'));
 
-const files = fs.readdirSync(SESS).filter(f => f.endsWith('.jsonl'))
-  .map(f => ({ f, m: fs.statSync(path.join(SESS, f)).mtimeMs })).sort((a, b) => b.m - a.m);
-const name = doc.transformation_from_native_log.statistics.native_file;
+const name = doc.derivation.statistics.native_file;
 const lines = fs.readFileSync(path.join(SESS, name), 'utf8').split('\n').map(l => l.trim()).filter(Boolean);
 const ev = lines.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 let start = ev.findIndex(e => JSON.stringify(e).match(/HW3_handoff|hw3|HW3/));
 if (start < 0) start = 0;
-const SKIP = new Set(['compaction', 'branch_summary', 'model_change', 'thinking_level_change', 'session', 'session_info']);
 
+// reference: native objects, thinking parts and compaction records dropped, nothing else changed
 const ref = [];
 for (const e of ev.slice(start)) {
   const m = e.message;
-  if (!m || SKIP.has(m.role) || SKIP.has(e.type)) continue;
-  const src = Array.isArray(m.content) ? m.content : [{ type: 'text', text: m.content }];
-  ref.push({
-    role: m.role === 'toolResult' ? 'tool_result' : m.role,
-    content: src.map(p => p.type === 'toolCall'
-      ? { type: 'tool_call', id: p.id, name: p.name, input: p.arguments || {} }
-      : { type: p.type === 'thinking' ? 'thinking' : 'text', text: p.thinking || p.text || '' })
-  });
+  if (m && Array.isArray(m.content)) m.content = m.content.filter(p => p.type !== 'thinking');
+  const role = m && m.role, type = e.type;
+  if (['compaction', 'branch_summary'].includes(role) || ['compaction', 'branch_summary'].includes(type)) continue;
+  ref.push(e);
 }
 
 const und = v => {
+  if (typeof v === 'string') return v;
   if (Array.isArray(v)) return v.map(und);
-  if (v && typeof v === 'object') { if (v.__pieces) return v.__pieces.join(''); const o = {}; for (const k in v) o[k] = und(v[k]); return o; }
+  if (v && typeof v === 'object') { if (Array.isArray(v.__pieces)) return v.__pieces.map(und).join(''); const o = {}; for (const k in v) o[k] = und(v[k]); return o; }
   return v;
 };
-const re = [];
-for (const e of doc.events) {
-  const out = [];
-  for (const p of e.content) {
-    if (p.type === 'tool_call') { out.push({ type: 'tool_call', id: p.id, name: p.name, input: und(p.input) }); continue; }
-    const prev = out[out.length - 1];
-    if (p.cont && prev && prev.type === p.type) prev.text += p.text;
-    else out.push({ type: p.type, text: p.text });
-  }
-  re.push({ role: e.role, content: out });
-}
+const re = doc.events.map(und);
 
 const a = JSON.stringify(ref), b = JSON.stringify(re);
-console.log('events native:', ref.length, '| exported:', doc.events.length, '| reassembled identical:', a === b);
-if (a !== b) {
-  for (let i = 0; i < Math.max(ref.length, re.length); i++) if (JSON.stringify(ref[i]) !== JSON.stringify(re[i])) {
-    console.log('first diff event', i, '\n ref:', JSON.stringify(ref[i]).slice(0, 400), '\n got:', JSON.stringify(re[i]).slice(0, 400)); break;
-  }
-}
+let maxStr = 0;
+const walk = v => { if (typeof v === 'string') maxStr = Math.max(maxStr, v.length); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+walk(doc);
 const raw = fs.readFileSync(path.join(ROOT, 'hw3/argrishkina_hw3_session.json'), 'utf8');
-const walk = v => typeof v === 'string' ? v.length : Array.isArray(v) ? Math.max(0, ...v.map(walk)) : (v && typeof v === 'object') ? Math.max(0, ...Object.values(v).map(walk)) : 0;
-console.log('file KB', (raw.length / 1024).toFixed(0), '| max line', Math.max(...raw.split('\n').map(l => l.length)), '| longest string', walk(doc), '| content chars equal:', a.length === b.length, a.length);
+console.log('native ref events:', ref.length, '| exported events:', doc.events.length, '| reassembled identical:', a === b);
+if (a !== b) for (let i = 0; i < Math.max(ref.length, re.length); i++) if (JSON.stringify(ref[i]) !== JSON.stringify(re[i])) {
+  console.log('first diff at event', i, '\n ref:', JSON.stringify(ref[i]).slice(0, 350), '\n got:', JSON.stringify(re[i]).slice(0, 350)); break;
+}
+console.log('file KB:', (raw.length / 1024).toFixed(0), '| longest string:', maxStr, '| HW2 comparison target ~481 KB');
+console.log('generated_code files:', Object.keys(doc.generated_code).length, '| total code bytes:', Object.values(doc.generated_code).reduce((n, g) => n + g.bytes, 0));
+// generated_code must match the working tree byte for byte
+let ok = 0, bad = [];
+for (const rel in doc.generated_code) {
+  const p = path.join(ROOT, 'source', rel);
+  if (!fs.existsSync(p)) { bad.push(rel + ' missing'); continue; }
+  const live = fs.readFileSync(p, 'utf8');
+  if (live === und(doc.generated_code[rel].content)) ok++; else bad.push(rel + ' content differs');
+}
+console.log('generated_code decoded matches source tree:', ok + '/' + Object.keys(doc.generated_code).length, bad.join('; '));
+const szKB = Math.round(fs.statSync(path.join(ROOT, 'hw3/argrishkina_hw3_session.json')).size / 1024);
+console.log('size KB:', szKB, '| platform limits: 512 MB, 20 files -> size is not a constraint');
+console.log('HW2 export was 481 KB because it capped 75 strings at 1200 chars; this export caps nothing, so it is larger by design');
