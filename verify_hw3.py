@@ -94,9 +94,30 @@ def hand_ndcg(ranking, truth_set):
 
 def read_run(directory):
     directory = Path(directory)
-    manifest = json.loads((directory / 'run_manifest.json').read_text())
-    records = json.loads((directory / 'per_user.json').read_text())
+    # Portability fix (same issue already patched in tools/analyze.py): the provided
+    # starter writes per_user.csv and protocol.json, while the LLM runs write
+    # per_user.json and run_manifest.json. Accept both shapes.
+    manifest_path = directory / 'run_manifest.json'
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text())
+    else:
+        protocol = json.loads((directory / 'protocol.json').read_text())
+        manifest = {'users': protocol['users'], 'cutoff': protocol['cutoff'],
+                    'end_exclusive': protocol['end_exclusive'],
+                    'data_sha256': protocol['source_sha256'],
+                    'derived_from': 'protocol.json (starter emits no run_manifest.json)'}
+    per_user_path = directory / 'per_user.json'
+    if per_user_path.exists():
+        records = json.loads(per_user_path.read_text())
+    else:
+        with (directory / 'per_user.csv').open(encoding='utf-8', newline='') as stream:
+            records = [{'user_id': r['user_id'], 'method': r['method'],
+                        'relevant_count': int(r['relevant_count']),
+                        'ndcg_at_10': float(r['ndcg_at_10'])}
+                       for r in csv.DictReader(stream)]
     metrics = json.loads((directory / 'metrics.json').read_text())
+    if 'methods' in metrics and isinstance(metrics['methods'], dict):
+        metrics = metrics['methods']
     rankings = defaultdict(dict)
     with (directory / 'predictions.csv').open(encoding='utf-8', newline='') as stream:
         for row in csv.DictReader(stream):
@@ -152,7 +173,7 @@ def verify_cohort(label, raw, baseline_dir, original_dir, coverage_dir, encoder_
     users = base_protocol['users']
     check(f'{label}: eligible re-derived == protocol', eligible == base_protocol['eligible_assets'],
           f'{len(eligible)} assets')
-    nonempty = [u for u in users if truth.get(u) & set(eligible)]
+    nonempty = [u for u in users if (truth.get(u) or set()) & set(eligible)]
     print(f'       users={len(users)} nonempty_truth={len(nonempty)}')
     if label == 'primary100':
         check(f'{label}: nonempty truth count is 11 (reference cohort)', len(nonempty) == 11,

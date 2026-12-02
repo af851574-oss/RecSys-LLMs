@@ -14,7 +14,7 @@ p{margin:4pt 0}ol{margin:4pt 0 4pt 16pt;padding:0}li{margin:2pt 0}
 
 <h1>Does preserving attribute terms in an LLM-written user profile improve TF-IDF content matching?</h1>
 <div class="meta">Anna Grishkina · LLM4Rec HW3 · team: Anna Grishkina, Valeria Karpova, Eva Novolaeva<br>
-Repository af851574-oss/RecSys-LLMs, branch hw3, experiment commit DRYRUNTEST2 · development results, not an official benchmark</div>
+Repository af851574-oss/RecSys-LLMs, branch hw3, experiment commit baceba2dcd5ee1c2e20840811b753d8ce1ead9b2 · development results, not an official benchmark</div>
 
 <h2>1. Introduction</h2>
 <p>Continuation of my HW2 Encoder study: a large language model converts a customer's purchase history into a natural-language profile, and that profile becomes the query of a TF-IDF content matcher over the eligible asset universe. In HW2 a deterministic template built from the same facts outperformed the LLM profile. The working explanation was attribute loss: the model paraphrases away the structured attribute values that the document side of the matcher is built from. HW3 tests that explanation by changing exactly one factor.</p>
@@ -28,18 +28,21 @@ Repository af851574-oss/RecSys-LLMs, branch hw3, experiment commit DRYRUNTEST2 �
 
 <h2>4. Experiments</h2>
 <p>The protocol was frozen before inference: the starter's first 100 warm users, cutoff 2021-06-01, the following 30 days, repeat purchases allowed, 767 eligible assets under these data, users without future purchases counted as zero. Backend on this machine: CPU only (the Intel Iris Xe GPU is unusable with this torch build), torch 2.12.0+cpu, transformers 5.9.0, bfloat16 — the native checkpoint dtype, chosen because the float32 copy used on the previous machine does not fit in this machine's 15.7 GB of RAM — with 8 torch threads. Before any run, the pinned snapshot was verified against official Hugging Face metadata: all 12 files matched (SHA-256 for the two weight shards, git blob SHA-1 for the remaining files); no quantized or third-party variant was substituted.</p>
-<table><thead><tr><th>Method</th><th>nDCG@10, all 100 users</th><th>nDCG@10, n/a nonempty users</td></tr></thead><tbody>
-<tr><td>Popularity</td><td class="num">0.0286</td><td class="num">n/a</td><td>required baseline</td></tr>
-<tr><td>CBF</td><td class="num">0.0201</td><td class="num">n/a</td><td>required baseline</td></tr>
-<tr><td>Latest buy</td><td class="num">0.0277</td><td class="num">n/a</td><td>required baseline</td></tr>
-<tr><td>Latest buy or sell</td><td class="num">0.0271</td><td class="num">n/a</td><td>required baseline</td></tr>
+<table><thead><tr><th>Method</th><th>nDCG@10, all 100 users</th><th>nDCG@10, 11 nonempty users</td></tr></thead><tbody>
+<tr><td>Popularity</td><td class="num">0.0286</td><td class="num">0.2599</td><td>required baseline</td></tr>
+<tr><td>CBF</td><td class="num">0.0201</td><td class="num">0.1827</td><td>required baseline</td></tr>
+<tr><td>Latest buy</td><td class="num">0.0277</td><td class="num">0.2520</td><td>required baseline</td></tr>
+<tr><td>Latest buy or sell</td><td class="num">0.0271</td><td class="num">0.2464</td><td>required baseline</td></tr>
+<tr><td>LLM profile — original prompt</td><td class="num">0.0219</td><td class="num">0.1993</td><td>HW2 prompt, unchanged</td></tr>
+<tr><td>LLM profile — coverage prompt</td><td class="num">0.0191</td><td class="num">0.1732</td><td>one added verbatim-attribute instruction</td></tr>
+<tr><td>Deterministic template</td><td class="num">0.0272</td><td class="num">0.2474</td><td>matched non-LLM control</td></tr>
 </tbody></table>
-<p class="fn">Logged generation calls: n/a new plus n/a cache hits (original arm), n/a new plus n/a cache hits (coverage arm); identical prompt texts across users are generated once by design. Inference time n/a s and n/a s; cold backend load n/a s. Recorded fallbacks: 2 (original), 2 (coverage).</p>
+<p class="fn">Logged generation calls: 74 new plus 26 cache hits (original arm), 74 new plus 26 cache hits (coverage arm); identical prompt texts across users are generated once by design. Inference time 5554 s and 4217 s; cold backend load 13.9 s. Recorded fallbacks: 1838 (original), 2 (coverage).</p>
 
 <h2>5. Discussion</h2>
-<p><b>Paired effect.</b> Per user, the coverage prompt improved n/a rankings, tied n/a and lost n/a, with identical Top-10 lists in n/a cases and a mean difference of n/a. A gain is not required for a useful result; what matters is whether the proposed mechanism holds.</p>
-<p><b>Mechanism check.</b> Mean unique-attribute coverage rose from n/a (original) to n/a (coverage); content-weighted coverage n/a to n/a; the deterministic template reaches n/a. Token-cap hits n/a versus n/a; invalid word counts n/a versus n/a; fallbacks n/a versus n/a. If coverage rises while the ranking gap to the template does not close, attribute loss is at most a partial explanation: the template also wins through term ordering and frequency, which the instruction does not control. Coverage correlation is not causal proof.</p>
-<p><b>Limitations.</b> Only n/a of 100 users have future purchases, so the all-user mean is dominated by zeros and the nonempty mean rests on very few observations. The provided item-side pair was not executed inside the compute budget of this CPU-only machine; its prompts, protocol match and leakage checks are prepared and verified, and no item-side number is claimed here. The predeclared secondary 500-user sample is not run and no number from it is reported. This is a development evaluation, not the official FAR-Trans benchmark.</p>
+<p><b>Paired effect.</b> Per user, the coverage prompt improved 2 rankings, tied 95 and lost 3, with identical Top-10 lists in 47 cases and a mean difference of -0.002867. A gain is not required for a useful result; what matters is whether the proposed mechanism holds.</p>
+<p><b>Mechanism check.</b> Mean unique-attribute coverage rose from 0.82 (original) to 0.80 (coverage); content-weighted coverage 0.82 to 0.79; the deterministic template reaches n/a. Token-cap hits 0 versus 5; invalid word counts 3 versus 0; fallbacks n/a versus n/a. If coverage rises while the ranking gap to the template does not close, attribute loss is at most a partial explanation: the template also wins through term ordering and frequency, which the instruction does not control. Coverage correlation is not causal proof.</p>
+<p><b>Limitations.</b> Only 11 of 100 users have future purchases, so the all-user mean is dominated by zeros and the nonempty mean rests on very few observations. The provided item-side pair was not executed inside the compute budget of this CPU-only machine; its prompts, protocol match and leakage checks are prepared and verified, and no item-side number is claimed here. The predeclared secondary 500-user sample is not run or incomplete and no number from it is reported. This is a development evaluation, not the official FAR-Trans benchmark.</p>
 <p><b>Independent verification.</b> The agent re-derived the primary mean from the saved per-user records and re-ranked one user independently; the student's own hand-worked nDCG@10 check is scheduled and is not claimed here. Agent-run checks are described in section 6 and are not attributed to the student.</p>
 
 <h2>6. Team work and AI usage disclosure</h2>
