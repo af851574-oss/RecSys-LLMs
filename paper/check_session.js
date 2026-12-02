@@ -118,6 +118,8 @@ const walk = v => { if (typeof v === 'string') { if (v.length > 1000) big.push(v
 walk(doc);
 ok('session file under 512 KB', fs.statSync(file).size < 512 * 1024, (fs.statSync(file).size / 1024).toFixed(0) + ' KB');
 ok('no string longer than 1000 characters', big.length === 0, 'longest ' + Math.max(0, ...big));
+const plines = fs.readFileSync(file, 'utf8').split('\n');
+ok('no physical line longer than 1200 characters', Math.max(...plines.map(l => l.length)) <= 1200, 'longest line ' + Math.max(...plines.map(l => l.length)));
 ok('no leftover split parts in hw3/', !names.some(n => /_part\d+\.json$/.test(n)), names.join(', '));
 ok('report references the current commit', fs.readFileSync(path.join(ROOT, 'paper/report.html'), 'utf8').includes(doc.repository_commit.slice(0, 7)), doc.repository_commit.slice(0, 7));
 

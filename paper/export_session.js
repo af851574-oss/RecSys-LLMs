@@ -174,11 +174,13 @@ function out_meta() {
   };
 }
 
-fs.writeFileSync(dest, JSON.stringify(out));
+fs.writeFileSync(dest, JSON.stringify(out, null, 1)); // indented: the delivered file must not be one very long line
 const bytes = fs.statSync(dest).size;
 let maxStr = 0;
 const walk = v => { if (typeof v === 'string') maxStr = Math.max(maxStr, v.length); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
 walk(out);
 console.log('written', dest, (bytes / 1024).toFixed(0) + ' KB', bytes < 512 * 1024 ? '(under 512 KB)' : '(OVER 512 KB!)');
+const lns = fs.readFileSync(dest, 'utf8').split('\n');
+console.log('physical lines', lns.length, '| longest line', Math.max(...lns.map(l => l.length)));
 console.log('longest string', maxStr, '| inline log would be', (Buffer.byteLength(json) / 1024).toFixed(0) + ' KB');
 console.log(JSON.stringify(stats));
